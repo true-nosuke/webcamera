@@ -16,14 +16,16 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none}
 #stage{position:fixed;inset:0;overflow:hidden;touch-action:none}
-#v{width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none;will-change:transform}
+#v,#rc{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none;will-change:transform}
+#rc{display:none}
+body.red #rc{display:block}body.red #v{visibility:hidden}
 #bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-around;padding:12px 16px calc(20px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.6))}
 button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-radius:999px;min-width:56px;height:56px;padding:0 14px;touch-action:manipulation}
 #shot{width:76px;height:76px;background:#fff;border:5px solid rgba(255,255,255,.5);background-clip:padding-box}
 #shot:active{transform:scale(.92)}
 #thumb{width:56px;height:56px;border-radius:10px;object-fit:cover;background:#222;border:2px solid #fff}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
-#msg{position:fixed;top:calc(16px + env(safe-area-inset-top));left:16px;right:120px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000;pointer-events:none}
+#msg{position:fixed;top:calc(60px + env(safe-area-inset-top));left:16px;right:16px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000;pointer-events:none}
 #zoom{position:fixed;left:0;right:0;bottom:calc(112px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:10px;padding:0 24px}
 #chips{display:flex;gap:8px}
 #chips button{min-width:44px;height:36px;padding:0 10px;font-size:14px;background:rgba(0,0,0,.45)}
@@ -34,18 +36,36 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 #view img{flex:1;min-height:0;width:100%;object-fit:contain}
 #view div{display:flex;gap:10px;justify-content:center;padding:14px 14px calc(14px + env(safe-area-inset-bottom));flex-wrap:wrap}
 #view p{margin:0;text-align:center;font-size:13px;opacity:.8;padding:8px}
-#auto{position:fixed;top:calc(10px + env(safe-area-inset-top));right:12px;height:36px;min-width:0;font-size:13px;background:rgba(0,0,0,.45)}
-#auto.on{color:#ffd60a}
-#toast{position:fixed;left:50%;top:calc(60px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(0,0,0,.7);padding:6px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
+#top{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;gap:8px}
+#top div{display:flex;gap:8px}
+#top button{height:36px;min-width:0;font-size:13px;background:rgba(0,0,0,.45)}
+#top button.on{color:#ffd60a}
+#redAdj{display:none}body.red #redAdj{display:inline-block}
+#redp{position:fixed;top:calc(54px + env(safe-area-inset-top));left:12px;width:min(320px,calc(100% - 24px));background:rgba(0,0,0,.72);border-radius:14px;padding:12px 14px;display:none;font-size:13px}
+#redp.open{display:block}
+#redp label{display:flex;justify-content:space-between;margin-top:6px}
+#redp input{width:100%;accent-color:#ff453a;height:28px}
+#redp p{margin:6px 0 0;opacity:.75;font-size:12px}
+#toast{position:fixed;left:50%;top:calc(100px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(0,0,0,.7);padding:6px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
 /* 保存用の写真だけは長押しメニュー（写真に追加）を残す */
 #big{-webkit-touch-callout:default}
 </style>
 </head>
 <body>
-<div id="stage"><video id="v" playsinline autoplay muted disablepictureinpicture></video></div>
+<div id="stage"><video id="v" playsinline autoplay muted disablepictureinpicture></video><canvas id="rc" aria-label="赤消しプレビュー"></canvas></div>
 <div id="msg">カメラを起動中…</div>
 <div id="flash"></div>
-<button id="auto" aria-pressed="false">自動保存 OFF</button>
+<div id="top">
+  <div><button id="red" aria-pressed="false">赤消し OFF</button><button id="redAdj" aria-expanded="false">調整</button></div>
+  <button id="auto" aria-pressed="false">自動保存 OFF</button>
+</div>
+<div id="redp">
+  <label for="rw">赤の色幅<span id="rwv"></span></label>
+  <input id="rw" type="range" min="8" max="65" value="28">
+  <label for="rs">薄い赤も検出<span id="rsv"></span></label>
+  <input id="rs" type="range" min="0" max="100" value="70">
+  <p>オレンジ寄りの赤なら色幅を広げます。薄い赤が残るなら検出を上げます（上げすぎると紙の色まで消えます）。</p>
+</div>
 <div id="toast"></div>
 <div id="zoom">
   <div id="zl"></div>
@@ -137,6 +157,7 @@ function viewScale(){return hw?Math.max(1,cur/hwZoom):cur;}
 function paint(){
   const s=viewScale(),mx=facing==='user'?-1:1;
   v.style.transform=`scale(${s*mx},${s})`;
+  $('rc').style.transform=`scale(${mx},1)`;    // 赤消しプレビューは切り出し済みなので反転だけ
 }
 
 zr.addEventListener('input',()=>setZoom(fromSlider(+zr.value),false,false));
@@ -152,6 +173,110 @@ stage.addEventListener('touchmove',e=>{
 },{passive:false});
 stage.addEventListener('touchend',e=>{if(e.touches.length<2)pinch0=0;});
 
+/* ---------- 赤消しモード（redsheet-camera の Red Clear を移植） ----------
+   WebGL のシェーダーで画素ごとに「赤らしさ」（色相・彩度・明るさ）を判定し、
+   赤い部分を周囲の紙の色（赤や黒文字を避けて外側のリングから推定）で塗りつぶす。
+   プレビューは画面用の解像度で毎フレーム、撮影時は保存する解像度でもう一度処理する */
+const RED_VS=`attribute vec2 p;uniform vec2 off;uniform vec2 scl;varying vec2 uv;
+void main(){uv=off+vec2((p.x+1.)*.5,(1.-p.y)*.5)*scl;gl_Position=vec4(p,0.,1.);}`;
+const RED_FS=`precision mediump float;varying vec2 uv;uniform sampler2D tex;uniform float hueWidth;uniform float minSat;uniform vec3 paper;uniform vec2 texel;
+float detect(vec3 c){float hi=max(c.r,max(c.g,c.b));float lo=min(c.r,min(c.g,c.b));float delta=hi-lo;float sat=delta/max(hi,.001);float h=0.;
+if(delta>.0001){if(hi==c.r)h=mod((c.g-c.b)/delta+6.,6.);else if(hi==c.g)h=(c.b-c.r)/delta+2.;else h=(c.r-c.g)/delta+4.;}
+h*=60.;float dist=min(h,360.-h);float hueMask=1.-smoothstep(hueWidth-5.,hueWidth+5.,dist);
+float saturationMask=smoothstep(minSat,minSat+.10,sat);float brightMask=smoothstep(.08,.20,hi);return hueMask*saturationMask*brightMask;}
+void main(){vec3 c=texture2D(tex,uv).rgb;float m=0.;
+for(int y=-1;y<=1;y++){for(int x=-1;x<=1;x++){m=max(m,detect(texture2D(tex,uv+vec2(float(x),float(y))*texel*1.5).rgb));}}
+m=smoothstep(.025,.25,m);vec3 fill=paper;
+if(m>.001){vec3 sum=vec3(0.);float weights=0.;
+for(int ring=0;ring<3;ring++){float radius=5.+float(ring)*7.;for(int k=0;k<8;k++){float a=float(k)*.785398163;
+vec3 q=texture2D(tex,clamp(uv+vec2(cos(a),sin(a))*texel*radius,vec2(0.),vec2(1.))).rgb;
+float hi=max(q.r,max(q.g,q.b));float lo=min(q.r,min(q.g,q.b));float saturation=(hi-lo)/max(hi,.001);
+float neutral=1.-smoothstep(.12,.36,saturation);float redEdge=step(max(.005,(q.g-q.b)*1.15),q.r-q.g);
+float w=(1.-redEdge)*neutral*(1.-detect(q))*pow(max(hi,.001),4.)/(1.+float(ring)*.65);sum+=q*w;weights+=w;}}
+if(weights>.00001)fill=sum/weights;}
+gl_FragColor=vec4(mix(c,fill,m),1.);}`;
+const RED_REF=1280;   // 判定の太さ・塗りの範囲は「長辺1280px相当」で決める（解像度が変わっても同じ見え方に）
+
+function makeRed(canvas,opts){
+  const gl=canvas.getContext('webgl',Object.assign({alpha:false,antialias:false},opts));
+  if(!gl)return null;
+  const sh=(t,src)=>{const x=gl.createShader(t);gl.shaderSource(x,src);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x;};
+  const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,RED_VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,RED_FS));gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));
+  gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  const pa=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(pa);gl.vertexAttribPointer(pa,2,gl.FLOAT,false,0,0);
+  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+  for(const [k,val] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,k,val);
+  const U={};for(const n of['off','scl','hueWidth','minSat','paper','texel'])U[n]=gl.getUniformLocation(pr,n);
+  const maxSize=Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_VIEWPORT_DIMS)[0]);
+  return{
+    canvas,maxSize,
+    // 映像 src の (sx,sy,sw,sh) を切り出し、ow×oh で赤消しして canvas に描く
+    draw(src,vw,vh,sx,sy,sw,sh,ow,oh){
+      if(canvas.width!==ow||canvas.height!==oh){canvas.width=ow;canvas.height=oh;}
+      gl.viewport(0,0,ow,oh);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
+      const ax=sw/vw,ay=sh/vh,k=Math.min(1,RED_REF/Math.max(ow,oh));
+      gl.uniform2f(U.off,sx/vw,sy/vh);gl.uniform2f(U.scl,ax,ay);
+      gl.uniform2f(U.texel,ax/(ow*k),ay/(oh*k));
+      gl.uniform1f(U.hueWidth,redOpt.w);
+      gl.uniform1f(U.minSat,.03+(100-redOpt.s)*.005);
+      gl.uniform3f(U.paper,.98,.973,.949);
+      gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    }
+  };
+}
+
+let redOn=false,redView=null,redCap=null,redLoop=0;
+const redOpt={w:28,s:70};
+try{Object.assign(redOpt,JSON.parse(localStorage.getItem('redOpt')||'{}'));redOn=localStorage.getItem('redOn')==='1';}catch(e){}
+
+function redInit(){
+  if(redView)return true;
+  try{
+    redView=makeRed($('rc'));
+    redCap=makeRed(document.createElement('canvas'),{preserveDrawingBuffer:true});
+  }catch(e){redView=redCap=null;}
+  if(!redView||!redCap){toast('この端末ではWebGLが使えないため赤消しできません');return false;}
+  return true;
+}
+
+// プレビュー：今の倍率で切り出した範囲を、画面の大きさ（最大1280px）で処理する
+function redFrame(){
+  if(!redOn)return;
+  const w=v.videoWidth,h=v.videoHeight;
+  if(w&&v.readyState>=2){
+    const s=viewScale(),sw=w/s,sh=h/s;
+    const r=stage.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);
+    // 画面を覆う（cover）のに必要な分だけの解像度にする
+    const need=Math.max(r.width*dpr/sw,r.height*dpr/sh);
+    const k=Math.min(1,need,RED_REF/Math.max(sw,sh));
+    redView.draw(v,w,h,(w-sw)/2,(h-sh)/2,sw,sh,Math.max(1,Math.round(sw*k)),Math.max(1,Math.round(sh*k)));
+  }
+  redLoop=v.requestVideoFrameCallback?v.requestVideoFrameCallback(redFrame):requestAnimationFrame(redFrame);
+}
+
+function setRed(on){
+  if(on&&!redInit())on=false;
+  redOn=on;
+  document.body.classList.toggle('red',on);
+  const b=$('red');b.textContent='赤消し '+(on?'ON':'OFF');b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
+  if(!on){$('redp').classList.remove('open');$('redAdj').setAttribute('aria-expanded','false');}
+  try{localStorage.setItem('redOn',on?'1':'0');}catch(e){}
+  if(on){v.cancelVideoFrameCallback?.(redLoop);cancelAnimationFrame(redLoop);redFrame();}
+}
+
+function paintRedOpt(){$('rw').value=redOpt.w;$('rs').value=redOpt.s;$('rwv').textContent=redOpt.w+'°';$('rsv').textContent=redOpt.s;}
+for(const [id,key] of [['rw','w'],['rs','s']])$(id).addEventListener('input',e=>{
+  redOpt[key]=+e.target.value;paintRedOpt();
+  try{localStorage.setItem('redOpt',JSON.stringify(redOpt));}catch(e){}
+});
+$('red').addEventListener('click',()=>{setRed(!redOn);toast(redOn?'赤い文字を消して表示します':'通常のカメラに戻しました');});
+$('redAdj').addEventListener('click',()=>{const o=$('redp').classList.toggle('open');$('redAdj').setAttribute('aria-expanded',o);});
+paintRedOpt();
+
 /* ---------- カメラ ---------- */
 async function start(){
   if(stream)stream.getTracks().forEach(t=>t.stop());
@@ -162,6 +287,7 @@ async function start(){
     await v.play();
     msg.textContent='';
     setupZoom();
+    if(redOn)setRed(true);
   }catch(e){
     msg.textContent='カメラを使えません：'+e.name+'（HTTPSで開いているか、カメラの許可を確認してください）';
   }
@@ -215,7 +341,14 @@ function shoot(){
   const x=c.getContext('2d');
   x.setTransform(1,0,0,1,0,0);
   if(facing==='user'){x.translate(cw,0);x.scale(-1,1);}
-  x.drawImage(v,sx,sy,cw,ch,0,0,cw,ch);
+  if(redOn&&redCap){
+    // 端末のGPUが扱える大きさに収めて赤消ししてから貼る
+    const k=Math.min(1,redCap.maxSize/Math.max(cw,ch));
+    redCap.draw(v,w,h,sx,sy,cw,ch,Math.round(cw*k),Math.round(ch*k));
+    x.drawImage(redCap.canvas,0,0,cw,ch);
+  }else{
+    x.drawImage(v,sx,sy,cw,ch,0,0,cw,ch);
+  }
   const f=$('flash');
   f.style.opacity='.7';setTimeout(()=>f.style.opacity='0',60);
   const name=stamp();
