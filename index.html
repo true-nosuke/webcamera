@@ -16,7 +16,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none}
 #stage{position:fixed;inset:0;overflow:hidden;touch-action:none}
-#v{width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none}
+#v{width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none;will-change:transform}
 #bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-around;padding:12px 16px calc(20px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.6))}
 button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-radius:999px;min-width:56px;height:56px;padding:0 14px;touch-action:manipulation}
 #shot{width:76px;height:76px;background:#fff;border:5px solid rgba(255,255,255,.5);background-clip:padding-box}
@@ -50,7 +50,7 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 <div id="zoom">
   <div id="zl"></div>
   <div id="chips"></div>
-  <input id="zr" type="range" min="1" max="8" step="0.1" value="1" aria-label="ズーム">
+  <input id="zr" type="range" min="0" max="1000" step="1" value="0" aria-label="ズーム">
 </div>
 <div id="bar">
   <img id="thumb" alt="">
@@ -75,8 +75,17 @@ let facing='environment',stream=null,track=null,lastBlob=null,lastUrl=null;
 
 /* ---------- ズーム ----------
    端末が光学/ハードウェアズームに対応していれば（主にAndroid Chrome）それを使い、
-   対応していなければ映像を拡大して撮影時に中央を切り出すデジタルズームにする */
-let hw=false,zMin=1,zMax=8,zoom=1,pending=null,applying=false;
+   対応していなければ映像を拡大して撮影時に中央を切り出すデジタルズームにする。
+   なめらかにするための工夫：
+   ・倍率を0.1刻みに丸めず連続値で扱う
+   ・プリセットボタンなどで倍率を飛ばすときはアニメーションで移動する
+   ・スライダーは対数目盛り（低倍率ほど細かく、高倍率ほど速く動く）
+   ・ハードウェアズームは反映が遅れるので、その間は映像を拡大表示して先に見た目を合わせる */
+let hw=false,zMin=1,zMax=8,cur=1,hwZoom=1,pending=null,applying=false,anim=0;
+const SL=1000;                                   // スライダーの分解能
+const clamp=z=>Math.min(zMax,Math.max(zMin,z));
+const toSlider=z=>Math.round(Math.log(z/zMin)/Math.log(zMax/zMin)*SL);
+const fromSlider=t=>zMin*Math.pow(zMax/zMin,t/SL);
 
 function setupZoom(){
   hw=false;zMin=1;zMax=8;
@@ -84,41 +93,60 @@ function setupZoom(){
   if(cap&&cap.zoom&&cap.zoom.max>cap.zoom.min){
     hw=true;zMin=cap.zoom.min;zMax=Math.min(cap.zoom.max,10);
   }
-  zr.min=zMin;zr.max=zMax;zr.step=0.1;
+  zr.min=0;zr.max=SL;zr.step=1;
   const presets=[0.5,1,2,3,5,10].filter(p=>p>=zMin-0.01&&p<=zMax+0.01);
   chips.innerHTML=presets.map(p=>`<button data-z="${p}">${p}×</button>`).join('');
-  setZoom(hw?(track.getSettings().zoom??1):1);
+  hwZoom=hw?(track.getSettings().zoom??1):1;
+  setZoom(hw?hwZoom:1);
 }
 
-function setZoom(z){
-  zoom=Math.min(zMax,Math.max(zMin,Math.round(z*10)/10));
-  zr.value=zoom;
-  zl.textContent=zoom.toFixed(1)+'×'+(hw?'':'（デジタル）');
-  for(const b of chips.children)b.classList.toggle('on',Math.abs(+b.dataset.z-zoom)<0.05);
-  if(hw){pending=zoom;flush();}
+// animate=true でイージングしながら移動。ピンチやスライダーは指に直接追従させる
+function setZoom(z,animate=false,syncSlider=true){
+  const to=clamp(z);
+  cancelAnimationFrame(anim);
+  if(!animate||Math.abs(to-cur)<0.01){render(to,syncSlider);return;}
+  const from=cur,t0=performance.now(),D=260;
+  const lf=Math.log(from),lt=Math.log(to);        // 倍率は対数空間で補間すると速度が均一に見える
+  const step=now=>{
+    const k=Math.min(1,(now-t0)/D),e=1-Math.pow(1-k,3);
+    render(Math.exp(lf+(lt-lf)*e),true);
+    if(k<1)anim=requestAnimationFrame(step);
+  };
+  anim=requestAnimationFrame(step);
+}
+
+function render(z,syncSlider){
+  cur=z;
+  if(syncSlider)zr.value=toSlider(z);
+  zl.textContent=z.toFixed(1)+'×'+(hw?'':'（デジタル）');
+  for(const b of chips.children)b.classList.toggle('on',Math.abs(+b.dataset.z-z)<0.05);
+  if(hw){pending=z;flush();}
   paint();
 }
 
-async function flush(){            // applyConstraints を連打しないようにまとめる
+async function flush(){            // applyConstraints は1件ずつ、最新の値だけを送る
   if(applying||pending==null||!track)return;
   applying=true;const z=pending;pending=null;
-  try{await track.applyConstraints({advanced:[{zoom:z}]});}catch(e){}
-  applying=false;flush();
+  try{await track.applyConstraints({advanced:[{zoom:z}]});hwZoom=track.getSettings().zoom??z;}catch(e){}
+  applying=false;paint();flush();
 }
 
-function paint(){                   // プレビューの見た目（デジタルズーム時の拡大・前面カメラの左右反転）
-  const s=hw?1:zoom,mx=facing==='user'?-1:1;
+// プレビューの拡大率：デジタルなら倍率そのもの、ハードウェアなら追いつくまでの差分だけ
+function viewScale(){return hw?Math.max(1,cur/hwZoom):cur;}
+
+function paint(){
+  const s=viewScale(),mx=facing==='user'?-1:1;
   v.style.transform=`scale(${s*mx},${s})`;
 }
 
-zr.addEventListener('input',()=>setZoom(+zr.value));
-chips.addEventListener('click',e=>{const b=e.target.closest('button');if(b)setZoom(+b.dataset.z);});
-zl.addEventListener('click',()=>setZoom(1));
+zr.addEventListener('input',()=>setZoom(fromSlider(+zr.value),false,false));
+chips.addEventListener('click',e=>{const b=e.target.closest('button');if(b)setZoom(+b.dataset.z,true);});
+zl.addEventListener('click',()=>setZoom(1,true));
 
-/* ピンチ操作 */
+/* ピンチ操作：指の間隔の比率をそのまま倍率に掛ける（丸めない） */
 let pinch0=0,zoom0=1;
 const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
-stage.addEventListener('touchstart',e=>{if(e.touches.length===2){pinch0=dist(e.touches);zoom0=zoom;}},{passive:true});
+stage.addEventListener('touchstart',e=>{if(e.touches.length===2){cancelAnimationFrame(anim);pinch0=dist(e.touches);zoom0=cur;}},{passive:true});
 stage.addEventListener('touchmove',e=>{
   if(e.touches.length===2&&pinch0){e.preventDefault();setZoom(zoom0*dist(e.touches)/pinch0);}
 },{passive:false});
@@ -181,7 +209,7 @@ function download(b,name){
 function shoot(){
   const w=v.videoWidth,h=v.videoHeight;
   if(!w)return;
-  const s=hw?1:zoom;                      // デジタルズーム時は中央を切り出す（拡大補間はしない）
+  const s=viewScale();                    // 画面で拡大している分だけ中央を切り出す（拡大補間はしない）
   const cw=Math.round(w/s),ch=Math.round(h/s),sx=(w-cw)/2,sy=(h-ch)/2;
   c.width=cw;c.height=ch;
   const x=c.getContext('2d');
