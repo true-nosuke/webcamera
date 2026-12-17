@@ -23,7 +23,7 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 #shot:active{transform:scale(.92)}
 #thumb{width:56px;height:56px;border-radius:10px;object-fit:cover;background:#222;border:2px solid #fff}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
-#msg{position:fixed;top:calc(16px + env(safe-area-inset-top));left:16px;right:16px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000;pointer-events:none}
+#msg{position:fixed;top:calc(16px + env(safe-area-inset-top));left:16px;right:120px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000;pointer-events:none}
 #zoom{position:fixed;left:0;right:0;bottom:calc(112px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:10px;padding:0 24px}
 #chips{display:flex;gap:8px}
 #chips button{min-width:44px;height:36px;padding:0 10px;font-size:14px;background:rgba(0,0,0,.45)}
@@ -34,6 +34,9 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 #view img{flex:1;min-height:0;width:100%;object-fit:contain}
 #view div{display:flex;gap:10px;justify-content:center;padding:14px 14px calc(14px + env(safe-area-inset-bottom));flex-wrap:wrap}
 #view p{margin:0;text-align:center;font-size:13px;opacity:.8;padding:8px}
+#auto{position:fixed;top:calc(10px + env(safe-area-inset-top));right:12px;height:36px;min-width:0;font-size:13px;background:rgba(0,0,0,.45)}
+#auto.on{color:#ffd60a}
+#toast{position:fixed;left:50%;top:calc(60px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(0,0,0,.7);padding:6px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
 /* 保存用の写真だけは長押しメニュー（写真に追加）を残す */
 #big{-webkit-touch-callout:default}
 </style>
@@ -42,6 +45,8 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 <div id="stage"><video id="v" playsinline autoplay muted disablepictureinpicture></video></div>
 <div id="msg">カメラを起動中…</div>
 <div id="flash"></div>
+<button id="auto" aria-pressed="false">自動保存 OFF</button>
+<div id="toast"></div>
 <div id="zoom">
   <div id="zl"></div>
   <div id="chips"></div>
@@ -134,6 +139,45 @@ async function start(){
   }
 }
 
+/* ---------- 自動保存 ----------
+   Android など：撮影と同時にファイルとしてダウンロード（ダウンロードフォルダに保存され、ギャラリーにも表示される）
+   iPhone / iPad：Safariはダウンロードだと毎回確認が出て「ファイル」アプリに入るため、
+                  撮影と同時に共有シートを開き「画像を保存」で写真アプリに入れる */
+const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let auto=false;
+try{auto=localStorage.getItem('autoSave')==='1';}catch(e){}
+const autoBtn=$('auto');
+function paintAuto(){autoBtn.textContent='自動保存 '+(auto?'ON':'OFF');autoBtn.classList.toggle('on',auto);autoBtn.setAttribute('aria-pressed',auto);}
+autoBtn.addEventListener('click',()=>{
+  auto=!auto;paintAuto();
+  try{localStorage.setItem('autoSave',auto?'1':'0');}catch(e){}
+  toast(auto?(isIOS?'撮影すると保存画面が開きます':'撮影すると自動で保存します'):'自動保存をオフにしました');
+});
+paintAuto();
+
+let toastT=0;
+function toast(t){const el=$('toast');el.textContent=t;el.style.opacity='1';clearTimeout(toastT);toastT=setTimeout(()=>el.style.opacity='0',1600);}
+
+function setLast(b){
+  lastBlob=b;
+  if(lastUrl)URL.revokeObjectURL(lastUrl);
+  lastUrl=URL.createObjectURL(b);
+  thumb.src=lastUrl;
+}
+
+// iOSの共有シートはタップ直後でないと開けないので、同期的に画像を作る
+function canvasBlobSync(){
+  const d=c.toDataURL('image/jpeg',0.95),bin=atob(d.slice(d.indexOf(',')+1)),u=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  return new Blob([u],{type:'image/jpeg'});
+}
+
+function download(b,name){
+  const u=URL.createObjectURL(b),a=document.createElement('a');
+  a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),10000);
+}
+
 function shoot(){
   const w=v.videoWidth,h=v.videoHeight;
   if(!w)return;
@@ -146,18 +190,26 @@ function shoot(){
   x.drawImage(v,sx,sy,cw,ch,0,0,cw,ch);
   const f=$('flash');
   f.style.opacity='.7';setTimeout(()=>f.style.opacity='0',60);
+  const name=stamp();
+
+  if(auto&&isIOS){
+    const b=canvasBlobSync();setLast(b);
+    const file=new File([b],name,{type:'image/jpeg'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      navigator.share({files:[file]}).catch(()=>{});
+    }else{toast('この端末では自動保存できません');}
+    return;
+  }
   c.toBlob(b=>{
     if(!b)return;
-    lastBlob=b;
-    if(lastUrl)URL.revokeObjectURL(lastUrl);
-    lastUrl=URL.createObjectURL(b);
-    thumb.src=lastUrl;
+    setLast(b);
+    if(auto){download(b,name);toast('保存しました');}
   },'image/jpeg',0.95);
 }
 
 function stamp(){
-  const d=new Date(),p=n=>String(n).padStart(2,'0');
-  return `IMG_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+  const d=new Date(),p=(n,l=2)=>String(n).padStart(l,'0');
+  return `IMG_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${p(d.getMilliseconds(),3)}.jpg`;
 }
 
 async function save(){
@@ -166,7 +218,7 @@ async function save(){
   if(navigator.canShare&&navigator.canShare({files:[file]})){
     try{await navigator.share({files:[file]});return;}catch(e){if(e.name==='AbortError')return;}
   }
-  const a=document.createElement('a');a.href=lastUrl;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  download(lastBlob,name);
 }
 
 /* ---------- 長押し・選択・ダブルタップ拡大などブラウザ標準の動作を止める ---------- */
