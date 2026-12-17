@@ -16,8 +16,9 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none}
 #stage{position:fixed;inset:0;overflow:hidden;touch-action:none}
-#v,#rc{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none;will-change:transform}
-#rc{display:none}
+#v,#rc,#hold{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none;will-change:transform}
+#rc,#hold{display:none}
+body.holding:not(.red) #hold{display:block}
 body.red #rc{display:block}body.red #v{visibility:hidden}
 #bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-around;padding:12px 16px calc(20px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.6))}
 button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-radius:999px;min-width:56px;height:56px;padding:0 14px;touch-action:manipulation}
@@ -52,7 +53,7 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 </style>
 </head>
 <body>
-<div id="stage"><video id="v" playsinline autoplay muted disablepictureinpicture></video><canvas id="rc" aria-label="赤消しプレビュー"></canvas></div>
+<div id="stage"><video id="v" playsinline autoplay muted disablepictureinpicture></video><canvas id="hold" aria-hidden="true"></canvas><canvas id="rc" aria-label="赤消しプレビュー"></canvas></div>
 <div id="msg">カメラを起動中…</div>
 <div id="flash"></div>
 <div id="top">
@@ -102,6 +103,16 @@ let facing='environment',stream=null,track=null,lastBlob=null,lastUrl=null;
    ・スライダーは対数目盛り（低倍率ほど細かく、高倍率ほど速く動く）
    ・ハードウェアズームは反映が遅れるので、その間は映像を拡大表示して先に見た目を合わせる */
 let hw=false,zMin=1,zMax=8,cur=1,hwZoom=1,pending=null,applying=false,anim=0;
+/* iPhone（Safari）はハードウェアズームを変えるたびにカメラを組み直すため、映像が一瞬黒くなって止まる。
+   そこで iPhone では
+   ・操作中はハードウェアズームを触らず、画面の拡大（デジタル）だけで追従する
+   ・指を止めて 0.35 秒たってから 1 回だけハードウェアズームを反映する
+   ・反映中は直前のフレームを止め絵として重ねて黒い画面を隠し、ちゃんと映ってから外す */
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const COMMIT_MS=IOS?350:0;
+let commitT=0,holding=false,holdHw=1;
+const holdC=$('hold'),probe=document.createElement('canvas');probe.width=probe.height=16;
+const probeX=probe.getContext('2d',{willReadFrequently:true});
 const SL=1000;                                   // スライダーの分解能
 const clamp=z=>Math.min(zMax,Math.max(zMin,z));
 const toSlider=z=>Math.round(Math.log(z/zMin)/Math.log(zMax/zMin)*SL);
@@ -140,23 +151,61 @@ function render(z,syncSlider){
   if(syncSlider)zr.value=toSlider(z);
   zl.textContent=z.toFixed(1)+'×'+(hw?'':'（デジタル）');
   for(const b of chips.children)b.classList.toggle('on',Math.abs(+b.dataset.z-z)<0.05);
-  if(hw){pending=z;flush();}
+  if(hw){
+    pending=z;
+    if(COMMIT_MS){clearTimeout(commitT);commitT=setTimeout(flush,COMMIT_MS);}else flush();
+  }
   paint();
 }
 
 async function flush(){            // applyConstraints は1件ずつ、最新の値だけを送る
   if(applying||pending==null||!track)return;
-  applying=true;const z=pending;pending=null;
+  const z=pending;pending=null;
+  if(Math.abs(z-hwZoom)<0.01){paint();return;}
+  applying=true;
+  if(IOS)hold();
   try{await track.applyConstraints({advanced:[{zoom:z}]});hwZoom=track.getSettings().zoom??z;}catch(e){}
-  applying=false;paint();flush();
+  if(IOS)await liveAgain();
+  applying=false;release();paint();flush();
+}
+
+// 今のフレームを止め絵として保存して重ねる
+function hold(){
+  const w=v.videoWidth,h=v.videoHeight;
+  if(!w||v.readyState<2)return;
+  if(holdC.width!==w||holdC.height!==h){holdC.width=w;holdC.height=h;}
+  holdC.getContext('2d').drawImage(v,0,0,w,h);
+  holdHw=hwZoom;holding=true;document.body.classList.add('holding');
+}
+function release(){holding=false;document.body.classList.remove('holding');}
+
+// ズーム反映後、黒くないフレームが届くまで待つ（最長 1.2 秒）
+function liveAgain(){
+  return new Promise(res=>{
+    const t0=performance.now();
+    const next=cb=>v.requestVideoFrameCallback?v.requestVideoFrameCallback(cb):requestAnimationFrame(cb);
+    const check=()=>{
+      if(performance.now()-t0>1200)return res();
+      if(v.readyState>=2&&v.videoWidth){
+        probeX.drawImage(v,0,0,16,16);
+        const d=probeX.getImageData(0,0,16,16).data;let sum=0;
+        for(let i=0;i<d.length;i+=4)sum+=d[i]+d[i+1]+d[i+2];
+        if(sum/(d.length/4*3)>6)return res();
+      }
+      next(check);
+    };
+    next(check);
+  });
 }
 
 // プレビューの拡大率：デジタルなら倍率そのもの、ハードウェアなら追いつくまでの差分だけ
 function viewScale(){return hw?Math.max(1,cur/hwZoom):cur;}
+function holdScale(){return Math.max(1,cur/holdHw);}
 
 function paint(){
   const s=viewScale(),mx=facing==='user'?-1:1;
   v.style.transform=`scale(${s*mx},${s})`;
+  if(holding){const k=holdScale();holdC.style.transform=`scale(${k*mx},${k})`;}
   $('rc').style.transform=`scale(${mx},1)`;    // 赤消しプレビューは切り出し済みなので反転だけ
 }
 
@@ -172,6 +221,7 @@ stage.addEventListener('touchmove',e=>{
   if(e.touches.length===2&&pinch0){e.preventDefault();setZoom(zoom0*dist(e.touches)/pinch0);}
 },{passive:false});
 stage.addEventListener('touchend',e=>{if(e.touches.length<2)pinch0=0;});
+
 
 /* ---------- 赤消しモード（redsheet-camera の Red Clear を移植） ----------
    WebGL のシェーダーで画素ごとに「赤らしさ」（色相・彩度・明るさ）を判定し、
@@ -247,7 +297,7 @@ function redInit(){
 function redFrame(){
   if(!redOn)return;
   const w=v.videoWidth,h=v.videoHeight;
-  if(w&&v.readyState>=2){
+  if(w&&v.readyState>=2&&!holding){
     const s=viewScale(),sw=w/s,sh=h/s;
     const r=stage.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);
     // 画面を覆う（cover）のに必要な分だけの解像度にする
@@ -333,9 +383,10 @@ function download(b,name){
 }
 
 function shoot(){
-  const w=v.videoWidth,h=v.videoHeight;
+  const src=holding?holdC:v;                // ズーム反映中（iPhone）は止め絵から撮る
+  const w=holding?holdC.width:v.videoWidth,h=holding?holdC.height:v.videoHeight;
   if(!w)return;
-  const s=viewScale();                    // 画面で拡大している分だけ中央を切り出す（拡大補間はしない）
+  const s=holding?holdScale():viewScale(); // 画面で拡大している分だけ中央を切り出す（拡大補間はしない）
   const cw=Math.round(w/s),ch=Math.round(h/s),sx=(w-cw)/2,sy=(h-ch)/2;
   c.width=cw;c.height=ch;
   const x=c.getContext('2d');
@@ -344,10 +395,10 @@ function shoot(){
   if(redOn&&redCap){
     // 端末のGPUが扱える大きさに収めて赤消ししてから貼る
     const k=Math.min(1,redCap.maxSize/Math.max(cw,ch));
-    redCap.draw(v,w,h,sx,sy,cw,ch,Math.round(cw*k),Math.round(ch*k));
+    redCap.draw(src,w,h,sx,sy,cw,ch,Math.round(cw*k),Math.round(ch*k));
     x.drawImage(redCap.canvas,0,0,cw,ch);
   }else{
-    x.drawImage(v,sx,sy,cw,ch,0,0,cw,ch);
+    x.drawImage(src,sx,sy,cw,ch,0,0,cw,ch);
   }
   const f=$('flash');
   f.style.opacity='.7';setTimeout(()=>f.style.opacity='0',60);
