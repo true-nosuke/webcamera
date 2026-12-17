@@ -4,19 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Webカメラ">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Webカメラ</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none}
 #stage{position:fixed;inset:0;overflow:hidden;touch-action:none}
-#v{width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none}
+#v,#rc{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none;will-change:transform}
+#rc{display:none}
+body.red #rc{display:block}body.red #v{visibility:hidden}
 #bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-around;padding:12px 16px calc(20px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.6))}
 button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-radius:999px;min-width:56px;height:56px;padding:0 14px;touch-action:manipulation}
 #shot{width:76px;height:76px;background:#fff;border:5px solid rgba(255,255,255,.5);background-clip:padding-box}
 #shot:active{transform:scale(.92)}
 #thumb{width:56px;height:56px;border-radius:10px;object-fit:cover;background:#222;border:2px solid #fff}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
-#msg{position:fixed;top:calc(16px + env(safe-area-inset-top));left:16px;right:16px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000;pointer-events:none}
+#msg{position:fixed;top:calc(60px + env(safe-area-inset-top));left:16px;right:16px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000;pointer-events:none}
 #zoom{position:fixed;left:0;right:0;bottom:calc(112px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:10px;padding:0 24px}
 #chips{display:flex;gap:8px}
 #chips button{min-width:44px;height:36px;padding:0 10px;font-size:14px;background:rgba(0,0,0,.45)}
@@ -27,18 +36,41 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 #view img{flex:1;min-height:0;width:100%;object-fit:contain}
 #view div{display:flex;gap:10px;justify-content:center;padding:14px 14px calc(14px + env(safe-area-inset-bottom));flex-wrap:wrap}
 #view p{margin:0;text-align:center;font-size:13px;opacity:.8;padding:8px}
+#top{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;gap:8px}
+#top div{display:flex;gap:8px}
+#top button{height:36px;min-width:0;font-size:13px;background:rgba(0,0,0,.45)}
+#top button.on{color:#ffd60a}
+#redAdj{display:none}body.red #redAdj{display:inline-block}
+#redp{position:fixed;top:calc(54px + env(safe-area-inset-top));left:12px;width:min(320px,calc(100% - 24px));background:rgba(0,0,0,.72);border-radius:14px;padding:12px 14px;display:none;font-size:13px}
+#redp.open{display:block}
+#redp label{display:flex;justify-content:space-between;margin-top:6px}
+#redp input{width:100%;accent-color:#ff453a;height:28px}
+#redp p{margin:6px 0 0;opacity:.75;font-size:12px}
+#toast{position:fixed;left:50%;top:calc(100px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(0,0,0,.7);padding:6px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
 /* 保存用の写真だけは長押しメニュー（写真に追加）を残す */
 #big{-webkit-touch-callout:default}
 </style>
 </head>
 <body>
-<div id="stage"><video id="v" playsinline autoplay muted disablepictureinpicture></video></div>
+<div id="stage"><video id="v" playsinline autoplay muted disablepictureinpicture></video><canvas id="rc" aria-label="赤消しプレビュー"></canvas></div>
 <div id="msg">カメラを起動中…</div>
 <div id="flash"></div>
+<div id="top">
+  <div><button id="red" aria-pressed="false">赤消し OFF</button><button id="redAdj" aria-expanded="false">調整</button></div>
+  <button id="auto" aria-pressed="false">自動保存 OFF</button>
+</div>
+<div id="redp">
+  <label for="rw">赤の色幅<span id="rwv"></span></label>
+  <input id="rw" type="range" min="8" max="65" value="28">
+  <label for="rs">薄い赤も検出<span id="rsv"></span></label>
+  <input id="rs" type="range" min="0" max="100" value="70">
+  <p>オレンジ寄りの赤なら色幅を広げます。薄い赤が残るなら検出を上げます（上げすぎると紙の色まで消えます）。</p>
+</div>
+<div id="toast"></div>
 <div id="zoom">
   <div id="zl"></div>
   <div id="chips"></div>
-  <input id="zr" type="range" min="1" max="8" step="0.1" value="1" aria-label="ズーム">
+  <input id="zr" type="range" min="0" max="1000" step="1" value="0" aria-label="ズーム">
 </div>
 <div id="bar">
   <img id="thumb" alt="">
@@ -63,8 +95,17 @@ let facing='environment',stream=null,track=null,lastBlob=null,lastUrl=null;
 
 /* ---------- ズーム ----------
    端末が光学/ハードウェアズームに対応していれば（主にAndroid Chrome）それを使い、
-   対応していなければ映像を拡大して撮影時に中央を切り出すデジタルズームにする */
-let hw=false,zMin=1,zMax=8,zoom=1,pending=null,applying=false;
+   対応していなければ映像を拡大して撮影時に中央を切り出すデジタルズームにする。
+   なめらかにするための工夫：
+   ・倍率を0.1刻みに丸めず連続値で扱う
+   ・プリセットボタンなどで倍率を飛ばすときはアニメーションで移動する
+   ・スライダーは対数目盛り（低倍率ほど細かく、高倍率ほど速く動く）
+   ・ハードウェアズームは反映が遅れるので、その間は映像を拡大表示して先に見た目を合わせる */
+let hw=false,zMin=1,zMax=8,cur=1,hwZoom=1,pending=null,applying=false,anim=0;
+const SL=1000;                                   // スライダーの分解能
+const clamp=z=>Math.min(zMax,Math.max(zMin,z));
+const toSlider=z=>Math.round(Math.log(z/zMin)/Math.log(zMax/zMin)*SL);
+const fromSlider=t=>zMin*Math.pow(zMax/zMin,t/SL);
 
 function setupZoom(){
   hw=false;zMin=1;zMax=8;
@@ -72,45 +113,169 @@ function setupZoom(){
   if(cap&&cap.zoom&&cap.zoom.max>cap.zoom.min){
     hw=true;zMin=cap.zoom.min;zMax=Math.min(cap.zoom.max,10);
   }
-  zr.min=zMin;zr.max=zMax;zr.step=0.1;
+  zr.min=0;zr.max=SL;zr.step=1;
   const presets=[0.5,1,2,3,5,10].filter(p=>p>=zMin-0.01&&p<=zMax+0.01);
   chips.innerHTML=presets.map(p=>`<button data-z="${p}">${p}×</button>`).join('');
-  setZoom(hw?(track.getSettings().zoom??1):1);
+  hwZoom=hw?(track.getSettings().zoom??1):1;
+  setZoom(hw?hwZoom:1);
 }
 
-function setZoom(z){
-  zoom=Math.min(zMax,Math.max(zMin,Math.round(z*10)/10));
-  zr.value=zoom;
-  zl.textContent=zoom.toFixed(1)+'×'+(hw?'':'（デジタル）');
-  for(const b of chips.children)b.classList.toggle('on',Math.abs(+b.dataset.z-zoom)<0.05);
-  if(hw){pending=zoom;flush();}
+// animate=true でイージングしながら移動。ピンチやスライダーは指に直接追従させる
+function setZoom(z,animate=false,syncSlider=true){
+  const to=clamp(z);
+  cancelAnimationFrame(anim);
+  if(!animate||Math.abs(to-cur)<0.01){render(to,syncSlider);return;}
+  const from=cur,t0=performance.now(),D=260;
+  const lf=Math.log(from),lt=Math.log(to);        // 倍率は対数空間で補間すると速度が均一に見える
+  const step=now=>{
+    const k=Math.min(1,(now-t0)/D),e=1-Math.pow(1-k,3);
+    render(Math.exp(lf+(lt-lf)*e),true);
+    if(k<1)anim=requestAnimationFrame(step);
+  };
+  anim=requestAnimationFrame(step);
+}
+
+function render(z,syncSlider){
+  cur=z;
+  if(syncSlider)zr.value=toSlider(z);
+  zl.textContent=z.toFixed(1)+'×'+(hw?'':'（デジタル）');
+  for(const b of chips.children)b.classList.toggle('on',Math.abs(+b.dataset.z-z)<0.05);
+  if(hw){pending=z;flush();}
   paint();
 }
 
-async function flush(){            // applyConstraints を連打しないようにまとめる
+async function flush(){            // applyConstraints は1件ずつ、最新の値だけを送る
   if(applying||pending==null||!track)return;
   applying=true;const z=pending;pending=null;
-  try{await track.applyConstraints({advanced:[{zoom:z}]});}catch(e){}
-  applying=false;flush();
+  try{await track.applyConstraints({advanced:[{zoom:z}]});hwZoom=track.getSettings().zoom??z;}catch(e){}
+  applying=false;paint();flush();
 }
 
-function paint(){                   // プレビューの見た目（デジタルズーム時の拡大・前面カメラの左右反転）
-  const s=hw?1:zoom,mx=facing==='user'?-1:1;
+// プレビューの拡大率：デジタルなら倍率そのもの、ハードウェアなら追いつくまでの差分だけ
+function viewScale(){return hw?Math.max(1,cur/hwZoom):cur;}
+
+function paint(){
+  const s=viewScale(),mx=facing==='user'?-1:1;
   v.style.transform=`scale(${s*mx},${s})`;
+  $('rc').style.transform=`scale(${mx},1)`;    // 赤消しプレビューは切り出し済みなので反転だけ
 }
 
-zr.addEventListener('input',()=>setZoom(+zr.value));
-chips.addEventListener('click',e=>{const b=e.target.closest('button');if(b)setZoom(+b.dataset.z);});
-zl.addEventListener('click',()=>setZoom(1));
+zr.addEventListener('input',()=>setZoom(fromSlider(+zr.value),false,false));
+chips.addEventListener('click',e=>{const b=e.target.closest('button');if(b)setZoom(+b.dataset.z,true);});
+zl.addEventListener('click',()=>setZoom(1,true));
 
-/* ピンチ操作 */
+/* ピンチ操作：指の間隔の比率をそのまま倍率に掛ける（丸めない） */
 let pinch0=0,zoom0=1;
 const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
-stage.addEventListener('touchstart',e=>{if(e.touches.length===2){pinch0=dist(e.touches);zoom0=zoom;}},{passive:true});
+stage.addEventListener('touchstart',e=>{if(e.touches.length===2){cancelAnimationFrame(anim);pinch0=dist(e.touches);zoom0=cur;}},{passive:true});
 stage.addEventListener('touchmove',e=>{
   if(e.touches.length===2&&pinch0){e.preventDefault();setZoom(zoom0*dist(e.touches)/pinch0);}
 },{passive:false});
 stage.addEventListener('touchend',e=>{if(e.touches.length<2)pinch0=0;});
+
+/* ---------- 赤消しモード（redsheet-camera の Red Clear を移植） ----------
+   WebGL のシェーダーで画素ごとに「赤らしさ」（色相・彩度・明るさ）を判定し、
+   赤い部分を周囲の紙の色（赤や黒文字を避けて外側のリングから推定）で塗りつぶす。
+   プレビューは画面用の解像度で毎フレーム、撮影時は保存する解像度でもう一度処理する */
+const RED_VS=`attribute vec2 p;uniform vec2 off;uniform vec2 scl;varying vec2 uv;
+void main(){uv=off+vec2((p.x+1.)*.5,(1.-p.y)*.5)*scl;gl_Position=vec4(p,0.,1.);}`;
+const RED_FS=`precision mediump float;varying vec2 uv;uniform sampler2D tex;uniform float hueWidth;uniform float minSat;uniform vec3 paper;uniform vec2 texel;
+float detect(vec3 c){float hi=max(c.r,max(c.g,c.b));float lo=min(c.r,min(c.g,c.b));float delta=hi-lo;float sat=delta/max(hi,.001);float h=0.;
+if(delta>.0001){if(hi==c.r)h=mod((c.g-c.b)/delta+6.,6.);else if(hi==c.g)h=(c.b-c.r)/delta+2.;else h=(c.r-c.g)/delta+4.;}
+h*=60.;float dist=min(h,360.-h);float hueMask=1.-smoothstep(hueWidth-5.,hueWidth+5.,dist);
+float saturationMask=smoothstep(minSat,minSat+.10,sat);float brightMask=smoothstep(.08,.20,hi);return hueMask*saturationMask*brightMask;}
+void main(){vec3 c=texture2D(tex,uv).rgb;float m=0.;
+for(int y=-1;y<=1;y++){for(int x=-1;x<=1;x++){m=max(m,detect(texture2D(tex,uv+vec2(float(x),float(y))*texel*1.5).rgb));}}
+m=smoothstep(.025,.25,m);vec3 fill=paper;
+if(m>.001){vec3 sum=vec3(0.);float weights=0.;
+for(int ring=0;ring<3;ring++){float radius=5.+float(ring)*7.;for(int k=0;k<8;k++){float a=float(k)*.785398163;
+vec3 q=texture2D(tex,clamp(uv+vec2(cos(a),sin(a))*texel*radius,vec2(0.),vec2(1.))).rgb;
+float hi=max(q.r,max(q.g,q.b));float lo=min(q.r,min(q.g,q.b));float saturation=(hi-lo)/max(hi,.001);
+float neutral=1.-smoothstep(.12,.36,saturation);float redEdge=step(max(.005,(q.g-q.b)*1.15),q.r-q.g);
+float w=(1.-redEdge)*neutral*(1.-detect(q))*pow(max(hi,.001),4.)/(1.+float(ring)*.65);sum+=q*w;weights+=w;}}
+if(weights>.00001)fill=sum/weights;}
+gl_FragColor=vec4(mix(c,fill,m),1.);}`;
+const RED_REF=1280;   // 判定の太さ・塗りの範囲は「長辺1280px相当」で決める（解像度が変わっても同じ見え方に）
+
+function makeRed(canvas,opts){
+  const gl=canvas.getContext('webgl',Object.assign({alpha:false,antialias:false},opts));
+  if(!gl)return null;
+  const sh=(t,src)=>{const x=gl.createShader(t);gl.shaderSource(x,src);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x;};
+  const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,RED_VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,RED_FS));gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));
+  gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  const pa=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(pa);gl.vertexAttribPointer(pa,2,gl.FLOAT,false,0,0);
+  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+  for(const [k,val] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,k,val);
+  const U={};for(const n of['off','scl','hueWidth','minSat','paper','texel'])U[n]=gl.getUniformLocation(pr,n);
+  const maxSize=Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_VIEWPORT_DIMS)[0]);
+  return{
+    canvas,maxSize,
+    // 映像 src の (sx,sy,sw,sh) を切り出し、ow×oh で赤消しして canvas に描く
+    draw(src,vw,vh,sx,sy,sw,sh,ow,oh){
+      if(canvas.width!==ow||canvas.height!==oh){canvas.width=ow;canvas.height=oh;}
+      gl.viewport(0,0,ow,oh);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
+      const ax=sw/vw,ay=sh/vh,k=Math.min(1,RED_REF/Math.max(ow,oh));
+      gl.uniform2f(U.off,sx/vw,sy/vh);gl.uniform2f(U.scl,ax,ay);
+      gl.uniform2f(U.texel,ax/(ow*k),ay/(oh*k));
+      gl.uniform1f(U.hueWidth,redOpt.w);
+      gl.uniform1f(U.minSat,.03+(100-redOpt.s)*.005);
+      gl.uniform3f(U.paper,.98,.973,.949);
+      gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    }
+  };
+}
+
+let redOn=false,redView=null,redCap=null,redLoop=0;
+const redOpt={w:28,s:70};
+try{Object.assign(redOpt,JSON.parse(localStorage.getItem('redOpt')||'{}'));redOn=localStorage.getItem('redOn')==='1';}catch(e){}
+
+function redInit(){
+  if(redView)return true;
+  try{
+    redView=makeRed($('rc'));
+    redCap=makeRed(document.createElement('canvas'),{preserveDrawingBuffer:true});
+  }catch(e){redView=redCap=null;}
+  if(!redView||!redCap){toast('この端末ではWebGLが使えないため赤消しできません');return false;}
+  return true;
+}
+
+// プレビュー：今の倍率で切り出した範囲を、画面の大きさ（最大1280px）で処理する
+function redFrame(){
+  if(!redOn)return;
+  const w=v.videoWidth,h=v.videoHeight;
+  if(w&&v.readyState>=2){
+    const s=viewScale(),sw=w/s,sh=h/s;
+    const r=stage.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);
+    // 画面を覆う（cover）のに必要な分だけの解像度にする
+    const need=Math.max(r.width*dpr/sw,r.height*dpr/sh);
+    const k=Math.min(1,need,RED_REF/Math.max(sw,sh));
+    redView.draw(v,w,h,(w-sw)/2,(h-sh)/2,sw,sh,Math.max(1,Math.round(sw*k)),Math.max(1,Math.round(sh*k)));
+  }
+  redLoop=v.requestVideoFrameCallback?v.requestVideoFrameCallback(redFrame):requestAnimationFrame(redFrame);
+}
+
+function setRed(on){
+  if(on&&!redInit())on=false;
+  redOn=on;
+  document.body.classList.toggle('red',on);
+  const b=$('red');b.textContent='赤消し '+(on?'ON':'OFF');b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
+  if(!on){$('redp').classList.remove('open');$('redAdj').setAttribute('aria-expanded','false');}
+  try{localStorage.setItem('redOn',on?'1':'0');}catch(e){}
+  if(on){v.cancelVideoFrameCallback?.(redLoop);cancelAnimationFrame(redLoop);redFrame();}
+}
+
+function paintRedOpt(){$('rw').value=redOpt.w;$('rs').value=redOpt.s;$('rwv').textContent=redOpt.w+'°';$('rsv').textContent=redOpt.s;}
+for(const [id,key] of [['rw','w'],['rs','s']])$(id).addEventListener('input',e=>{
+  redOpt[key]=+e.target.value;paintRedOpt();
+  try{localStorage.setItem('redOpt',JSON.stringify(redOpt));}catch(e){}
+});
+$('red').addEventListener('click',()=>{setRed(!redOn);toast(redOn?'赤い文字を消して表示します':'通常のカメラに戻しました');});
+$('redAdj').addEventListener('click',()=>{const o=$('redp').classList.toggle('open');$('redAdj').setAttribute('aria-expanded',o);});
+paintRedOpt();
 
 /* ---------- カメラ ---------- */
 async function start(){
@@ -122,35 +287,90 @@ async function start(){
     await v.play();
     msg.textContent='';
     setupZoom();
+    if(redOn)setRed(true);
   }catch(e){
     msg.textContent='カメラを使えません：'+e.name+'（HTTPSで開いているか、カメラの許可を確認してください）';
   }
 }
 
+/* ---------- 自動保存 ----------
+   Android など：撮影と同時にファイルとしてダウンロード（ダウンロードフォルダに保存され、ギャラリーにも表示される）
+   iPhone / iPad：Safariはダウンロードだと毎回確認が出て「ファイル」アプリに入るため、
+                  撮影と同時に共有シートを開き「画像を保存」で写真アプリに入れる */
+const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let auto=false;
+try{auto=localStorage.getItem('autoSave')==='1';}catch(e){}
+const autoBtn=$('auto');
+function paintAuto(){autoBtn.textContent='自動保存 '+(auto?'ON':'OFF');autoBtn.classList.toggle('on',auto);autoBtn.setAttribute('aria-pressed',auto);}
+autoBtn.addEventListener('click',()=>{
+  auto=!auto;paintAuto();
+  try{localStorage.setItem('autoSave',auto?'1':'0');}catch(e){}
+  toast(auto?(isIOS?'撮影すると保存画面が開きます':'撮影すると自動で保存します'):'自動保存をオフにしました');
+});
+paintAuto();
+
+let toastT=0;
+function toast(t){const el=$('toast');el.textContent=t;el.style.opacity='1';clearTimeout(toastT);toastT=setTimeout(()=>el.style.opacity='0',1600);}
+
+function setLast(b){
+  lastBlob=b;
+  if(lastUrl)URL.revokeObjectURL(lastUrl);
+  lastUrl=URL.createObjectURL(b);
+  thumb.src=lastUrl;
+}
+
+// iOSの共有シートはタップ直後でないと開けないので、同期的に画像を作る
+function canvasBlobSync(){
+  const d=c.toDataURL('image/jpeg',0.95),bin=atob(d.slice(d.indexOf(',')+1)),u=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  return new Blob([u],{type:'image/jpeg'});
+}
+
+function download(b,name){
+  const u=URL.createObjectURL(b),a=document.createElement('a');
+  a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),10000);
+}
+
 function shoot(){
   const w=v.videoWidth,h=v.videoHeight;
   if(!w)return;
-  const s=hw?1:zoom;                      // デジタルズーム時は中央を切り出す（拡大補間はしない）
+  const s=viewScale();                    // 画面で拡大している分だけ中央を切り出す（拡大補間はしない）
   const cw=Math.round(w/s),ch=Math.round(h/s),sx=(w-cw)/2,sy=(h-ch)/2;
   c.width=cw;c.height=ch;
   const x=c.getContext('2d');
   x.setTransform(1,0,0,1,0,0);
   if(facing==='user'){x.translate(cw,0);x.scale(-1,1);}
-  x.drawImage(v,sx,sy,cw,ch,0,0,cw,ch);
+  if(redOn&&redCap){
+    // 端末のGPUが扱える大きさに収めて赤消ししてから貼る
+    const k=Math.min(1,redCap.maxSize/Math.max(cw,ch));
+    redCap.draw(v,w,h,sx,sy,cw,ch,Math.round(cw*k),Math.round(ch*k));
+    x.drawImage(redCap.canvas,0,0,cw,ch);
+  }else{
+    x.drawImage(v,sx,sy,cw,ch,0,0,cw,ch);
+  }
   const f=$('flash');
   f.style.opacity='.7';setTimeout(()=>f.style.opacity='0',60);
+  const name=stamp();
+
+  if(auto&&isIOS){
+    const b=canvasBlobSync();setLast(b);
+    const file=new File([b],name,{type:'image/jpeg'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      navigator.share({files:[file]}).catch(()=>{});
+    }else{toast('この端末では自動保存できません');}
+    return;
+  }
   c.toBlob(b=>{
     if(!b)return;
-    lastBlob=b;
-    if(lastUrl)URL.revokeObjectURL(lastUrl);
-    lastUrl=URL.createObjectURL(b);
-    thumb.src=lastUrl;
+    setLast(b);
+    if(auto){download(b,name);toast('保存しました');}
   },'image/jpeg',0.95);
 }
 
 function stamp(){
-  const d=new Date(),p=n=>String(n).padStart(2,'0');
-  return `IMG_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+  const d=new Date(),p=(n,l=2)=>String(n).padStart(l,'0');
+  return `IMG_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${p(d.getMilliseconds(),3)}.jpg`;
 }
 
 async function save(){
@@ -159,7 +379,7 @@ async function save(){
   if(navigator.canShare&&navigator.canShare({files:[file]})){
     try{await navigator.share({files:[file]});return;}catch(e){if(e.name==='AbortError')return;}
   }
-  const a=document.createElement('a');a.href=lastUrl;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  download(lastBlob,name);
 }
 
 /* ---------- 長押し・選択・ダブルタップ拡大などブラウザ標準の動作を止める ---------- */
@@ -175,6 +395,8 @@ $('save').addEventListener('click',save);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!v.srcObject?.active)start();});
 
 start();
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
 </body>
