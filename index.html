@@ -2,30 +2,44 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Webカメラ</title>
 <style>
-*{box-sizing:border-box}
-html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden}
-#v{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
-#bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-around;padding:20px 16px calc(20px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.6))}
-button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-radius:999px;min-width:56px;height:56px;padding:0 14px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none}
+#stage{position:fixed;inset:0;overflow:hidden;touch-action:none}
+#v{width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-around;padding:12px 16px calc(20px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.6))}
+button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-radius:999px;min-width:56px;height:56px;padding:0 14px;touch-action:manipulation}
 #shot{width:76px;height:76px;background:#fff;border:5px solid rgba(255,255,255,.5);background-clip:padding-box}
 #shot:active{transform:scale(.92)}
 #thumb{width:56px;height:56px;border-radius:10px;object-fit:cover;background:#222;border:2px solid #fff}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
-#msg{position:fixed;top:calc(16px + env(safe-area-inset-top));left:16px;right:16px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000}
+#msg{position:fixed;top:calc(16px + env(safe-area-inset-top));left:16px;right:16px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000;pointer-events:none}
+#zoom{position:fixed;left:0;right:0;bottom:calc(112px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:10px;padding:0 24px}
+#chips{display:flex;gap:8px}
+#chips button{min-width:44px;height:36px;padding:0 10px;font-size:14px;background:rgba(0,0,0,.45)}
+#chips button.on{color:#ffd60a}
+#zr{width:min(100%,360px);accent-color:#ffd60a;height:28px}
+#zl{font-size:14px;font-weight:600;color:#ffd60a;text-shadow:0 1px 3px #000;min-height:20px}
 #view{position:fixed;inset:0;background:#000;display:none;flex-direction:column}
 #view img{flex:1;min-height:0;width:100%;object-fit:contain}
 #view div{display:flex;gap:10px;justify-content:center;padding:14px 14px calc(14px + env(safe-area-inset-bottom));flex-wrap:wrap}
 #view p{margin:0;text-align:center;font-size:13px;opacity:.8;padding:8px}
+/* 保存用の写真だけは長押しメニュー（写真に追加）を残す */
+#big{-webkit-touch-callout:default}
 </style>
 </head>
 <body>
-<video id="v" playsinline autoplay muted></video>
+<div id="stage"><video id="v" playsinline autoplay muted disablepictureinpicture></video></div>
 <div id="msg">カメラを起動中…</div>
 <div id="flash"></div>
+<div id="zoom">
+  <div id="zl"></div>
+  <div id="chips"></div>
+  <input id="zr" type="range" min="1" max="8" step="0.1" value="1" aria-label="ズーム">
+</div>
 <div id="bar">
   <img id="thumb" alt="">
   <button id="shot" aria-label="撮影"></button>
@@ -42,18 +56,72 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 <canvas id="c" hidden></canvas>
 <script>
 {
-const v=document.getElementById('v'),c=document.getElementById('c'),msg=document.getElementById('msg');
-const thumb=document.getElementById('thumb'),big=document.getElementById('big'),view=document.getElementById('view');
-let facing='environment',stream=null,lastBlob=null,lastUrl=null;
+const $=id=>document.getElementById(id);
+const v=$('v'),c=$('c'),msg=$('msg'),thumb=$('thumb'),big=$('big'),view=$('view'),stage=$('stage');
+const zr=$('zr'),zl=$('zl'),chips=$('chips');
+let facing='environment',stream=null,track=null,lastBlob=null,lastUrl=null;
 
+/* ---------- ズーム ----------
+   端末が光学/ハードウェアズームに対応していれば（主にAndroid Chrome）それを使い、
+   対応していなければ映像を拡大して撮影時に中央を切り出すデジタルズームにする */
+let hw=false,zMin=1,zMax=8,zoom=1,pending=null,applying=false;
+
+function setupZoom(){
+  hw=false;zMin=1;zMax=8;
+  const cap=track?.getCapabilities?.();
+  if(cap&&cap.zoom&&cap.zoom.max>cap.zoom.min){
+    hw=true;zMin=cap.zoom.min;zMax=Math.min(cap.zoom.max,10);
+  }
+  zr.min=zMin;zr.max=zMax;zr.step=0.1;
+  const presets=[0.5,1,2,3,5,10].filter(p=>p>=zMin-0.01&&p<=zMax+0.01);
+  chips.innerHTML=presets.map(p=>`<button data-z="${p}">${p}×</button>`).join('');
+  setZoom(hw?(track.getSettings().zoom??1):1);
+}
+
+function setZoom(z){
+  zoom=Math.min(zMax,Math.max(zMin,Math.round(z*10)/10));
+  zr.value=zoom;
+  zl.textContent=zoom.toFixed(1)+'×'+(hw?'':'（デジタル）');
+  for(const b of chips.children)b.classList.toggle('on',Math.abs(+b.dataset.z-zoom)<0.05);
+  if(hw){pending=zoom;flush();}
+  paint();
+}
+
+async function flush(){            // applyConstraints を連打しないようにまとめる
+  if(applying||pending==null||!track)return;
+  applying=true;const z=pending;pending=null;
+  try{await track.applyConstraints({advanced:[{zoom:z}]});}catch(e){}
+  applying=false;flush();
+}
+
+function paint(){                   // プレビューの見た目（デジタルズーム時の拡大・前面カメラの左右反転）
+  const s=hw?1:zoom,mx=facing==='user'?-1:1;
+  v.style.transform=`scale(${s*mx},${s})`;
+}
+
+zr.addEventListener('input',()=>setZoom(+zr.value));
+chips.addEventListener('click',e=>{const b=e.target.closest('button');if(b)setZoom(+b.dataset.z);});
+zl.addEventListener('click',()=>setZoom(1));
+
+/* ピンチ操作 */
+let pinch0=0,zoom0=1;
+const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+stage.addEventListener('touchstart',e=>{if(e.touches.length===2){pinch0=dist(e.touches);zoom0=zoom;}},{passive:true});
+stage.addEventListener('touchmove',e=>{
+  if(e.touches.length===2&&pinch0){e.preventDefault();setZoom(zoom0*dist(e.touches)/pinch0);}
+},{passive:false});
+stage.addEventListener('touchend',e=>{if(e.touches.length<2)pinch0=0;});
+
+/* ---------- カメラ ---------- */
 async function start(){
   if(stream)stream.getTracks().forEach(t=>t.stop());
   try{
-    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:4096},height:{ideal:3072}}});
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:4096},height:{ideal:3072},zoom:true}});
+    track=stream.getVideoTracks()[0];
     v.srcObject=stream;
-    v.style.transform=facing==='user'?'scaleX(-1)':'';
     await v.play();
     msg.textContent='';
+    setupZoom();
   }catch(e){
     msg.textContent='カメラを使えません：'+e.name+'（HTTPSで開いているか、カメラの許可を確認してください）';
   }
@@ -62,12 +130,14 @@ async function start(){
 function shoot(){
   const w=v.videoWidth,h=v.videoHeight;
   if(!w)return;
-  c.width=w;c.height=h;
+  const s=hw?1:zoom;                      // デジタルズーム時は中央を切り出す（拡大補間はしない）
+  const cw=Math.round(w/s),ch=Math.round(h/s),sx=(w-cw)/2,sy=(h-ch)/2;
+  c.width=cw;c.height=ch;
   const x=c.getContext('2d');
-  if(facing==='user'){x.translate(w,0);x.scale(-1,1);}
-  x.drawImage(v,0,0,w,h);
   x.setTransform(1,0,0,1,0,0);
-  const f=document.getElementById('flash');
+  if(facing==='user'){x.translate(cw,0);x.scale(-1,1);}
+  x.drawImage(v,sx,sy,cw,ch,0,0,cw,ch);
+  const f=$('flash');
   f.style.opacity='.7';setTimeout(()=>f.style.opacity='0',60);
   c.toBlob(b=>{
     if(!b)return;
@@ -92,11 +162,16 @@ async function save(){
   const a=document.createElement('a');a.href=lastUrl;a.download=name;document.body.appendChild(a);a.click();a.remove();
 }
 
-document.getElementById('shot').addEventListener('click',shoot);
-document.getElementById('flip').addEventListener('click',()=>{facing=facing==='environment'?'user':'environment';start();});
+/* ---------- 長押し・選択・ダブルタップ拡大などブラウザ標準の動作を止める ---------- */
+document.addEventListener('contextmenu',e=>{if(e.target!==big)e.preventDefault();});
+document.addEventListener('selectstart',e=>e.preventDefault());
+for(const t of['gesturestart','gesturechange','gestureend'])document.addEventListener(t,e=>e.preventDefault());
+
+$('shot').addEventListener('click',shoot);
+$('flip').addEventListener('click',()=>{facing=facing==='environment'?'user':'environment';start();});
 thumb.addEventListener('click',()=>{if(!lastUrl)return;big.src=lastUrl;view.style.display='flex';});
-document.getElementById('close').addEventListener('click',()=>view.style.display='none');
-document.getElementById('save').addEventListener('click',save);
+$('close').addEventListener('click',()=>view.style.display='none');
+$('save').addEventListener('click',save);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!v.srcObject?.active)start();});
 
 start();
