@@ -1,9 +1,10 @@
 // オフラインでも起動できるようにするService Worker
 // ファイルを更新したら CACHE の番号を上げると古いキャッシュが消える
-const CACHE = 'webcamera-v5';
+const CACHE = 'webcamera-v6';
 const ASSETS = [
   './',
   './index.html',
+  './scan.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

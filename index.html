@@ -438,9 +438,37 @@ document.addEventListener('contextmenu',e=>{if(e.target!==big)e.preventDefault()
 document.addEventListener('selectstart',e=>e.preventDefault());
 for(const t of['gesturestart','gesturechange','gestureend'])document.addEventListener(t,e=>e.preventDefault());
 
-$('shot').addEventListener('click',shoot);
+/* ---------- スキャン機能（scan.js）に渡す口 ---------- */
+// 今のズームで画面に見えている範囲（映像のどこを切り出すか）
+function region(){
+  const src=holding?holdC:v;
+  const w=holding?holdC.width:v.videoWidth,h=holding?holdC.height:v.videoHeight;
+  if(!w)return null;
+  const s=holding?holdScale():viewScale(),sw=w/s,sh=h/s;
+  return{src,w,h,sx:(w-sw)/2,sy:(h-sh)/2,sw,sh};
+}
+// 見えている範囲をそのままの解像度で切り出した canvas（文書なので左右反転はしない）
+function grab(){
+  const r=region();if(!r)return null;
+  const g=document.createElement('canvas');g.width=Math.round(r.sw);g.height=Math.round(r.sh);
+  g.getContext('2d').drawImage(r.src,r.sx,r.sy,r.sw,r.sh,0,0,g.width,g.height);
+  const f=$('flash');f.style.opacity='.7';setTimeout(()=>f.style.opacity='0',60);
+  return g;
+}
+// canvas の赤い文字を消した新しい canvas を返す
+function redApply(cv){
+  if(!redInit())return cv;
+  const w=cv.width,h=cv.height,k=Math.min(1,redCap.maxSize/Math.max(w,h));
+  redCap.draw(cv,w,h,0,0,w,h,Math.max(1,Math.round(w*k)),Math.max(1,Math.round(h*k)));
+  const o=document.createElement('canvas');o.width=w;o.height=h;o.getContext('2d').drawImage(redCap.canvas,0,0,w,h);
+  return o;
+}
+window.cam={v,stage,region,grab,redApply,toast,download,isIOS,
+  get facing(){return facing;},get holding(){return holding;},get redOn(){return redOn;}};
+
+$('shot').addEventListener('click',()=>{if(window.scanHook?.shutter())return;shoot();});
 $('flip').addEventListener('click',()=>{facing=facing==='environment'?'user':'environment';start();});
-thumb.addEventListener('click',()=>{if(!lastUrl)return;big.src=lastUrl;view.style.display='flex';});
+thumb.addEventListener('click',()=>{if(window.scanHook?.thumb())return;if(!lastUrl)return;big.src=lastUrl;view.style.display='flex';});
 $('close').addEventListener('click',()=>view.style.display='none');
 $('save').addEventListener('click',save);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!v.srcObject?.active)start();});
@@ -450,5 +478,6 @@ start();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
+<script src="scan.js"></script>
 </body>
 </html>
