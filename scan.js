@@ -590,7 +590,7 @@ function paired(a, b, seg) {
   const map = (fs, u) => { let k = 0; while (k < n - 1 && u > U[k + 1]) k++; const s = (u - U[k]) / ((U[k + 1] - U[k]) || 1); return fs[k] + (fs[k + 1] - fs[k]) * s; };
   return [u => at(a, ca, La, map(fa, u)), u => at(b, cb, Lb, map(fb, u)), U];
 }
-const MAX_OUT = 2600;   // 出力の長辺の上限（px）
+const MAX_OUT = 3200;   // 出力の長辺の上限（px）
 function flatten(img, Q) {
   const e = edges(Q), top = spline(e.top, 48), bot = spline(e.bottom, 48), lef = spline(e.left, 48), rig = spline(e.right, 48);
   const W0 = Math.max(arcLen(top), arcLen(bot)), H0 = Math.max(arcLen(lef), arcLen(rig));
@@ -664,6 +664,30 @@ function background(cv) {
   const out = bx.getImageData(0, 0, W, H).data;
   free(s, big);
   return out;
+}
+/* 文字をくっきりさせる（アンシャープマスク）：ぼかした画像との差を足して輪郭を強める。
+   ぼかしは 3×3 の平均を 2 回（ガウスぼかしの近似）で、行と列に分けて速く計算する */
+function sharpen(cv, amount) {
+  const W = cv.width, H = cv.height, x = cv.getContext('2d', { willReadFrequently: true });
+  const img = x.getImageData(0, 0, W, H), d = img.data, n = W * H;
+  const a = new Uint8ClampedArray(n * 3), b = new Uint8ClampedArray(n * 3);
+  for (let i = 0, j = 0; i < n; i++, j += 4) { a[i * 3] = d[j]; a[i * 3 + 1] = d[j + 1]; a[i * 3 + 2] = d[j + 2]; }
+  const box = (src, dst, dx, len, stride, lines, lstride) => {
+    for (let l = 0; l < lines; l++) {
+      const base = l * lstride;
+      for (let k = 0; k < len; k++) {
+        const p = base + k * stride, pm = base + Math.max(0, k - 1) * stride, pp = base + Math.min(len - 1, k + 1) * stride;
+        for (let c = 0; c < 3; c++) dst[p + c] = (src[pm + c] + src[p + c] + src[pp + c]) / 3;
+      }
+    }
+  };
+  const orig = a.slice();
+  for (let r = 0; r < 2; r++) { box(a, b, 0, W, 3, H, W * 3); box(b, a, 0, H, W * 3, W, 3); }
+  for (let i = 0, j = 0; i < n; i++, j += 4) for (let c = 0; c < 3; c++) {
+    const o = orig[i * 3 + c]; d[j + c] = o + (o - a[i * 3 + c]) * amount;
+  }
+  x.putImageData(img, 0, 0);
+  return cv;
 }
 function finish(cv, mode) {
   if (mode === 'color') return cv;
@@ -820,6 +844,7 @@ $('sadd').addEventListener('click', async () => {
     if (gut != null) gut = opt.rot === 2 ? 1 - gut : opt.rot % 2 ? null : gut;
     const step = next => { if (next !== cv) free(cv); cv = next; };
     if (opt.red) step(cam.redApply(cv));          // 赤の判定には色が必要なので仕上げより先に
+    step(sharpen(cv, opt.f === 'color' ? .6 : 1));
     step(finish(cv, opt.f));
     step(rotate(cv, opt.rot));
     const list = opt.split ? halves(cv, gut ?? .5) : [cv];
@@ -848,7 +873,7 @@ const tx = (mode, fn) => new Promise(res => {
   const t = db.transaction('pages', mode), st = t.objectStore('pages'), r = fn(st);
   t.oncomplete = () => res(r && r.result); t.onerror = () => res(null);
 });
-const toBlob = cv => new Promise(r => cv.toBlob(r, 'image/jpeg', .9));
+const toBlob = cv => new Promise(r => cv.toBlob(r, 'image/jpeg', .93));
 async function wrap(rec) {
   rec.bytes = new Uint8Array(await rec.blob.arrayBuffer());
   rec.url = URL.createObjectURL(rec.blob);
@@ -984,8 +1009,8 @@ btn.addEventListener('click', () => { setOn(!on); cam.toast(on ? '紙や本を�
 window.scanHook = {
   shutter() {
     if (!on) return false;
-    const cv = cam.grab();
-    if (cv) openEditor(cv);
+    if (editing) return true;
+    cam.grabBest().then(cv => { if (cv) openEditor(cv); });
     return true;
   },
   thumb() {
