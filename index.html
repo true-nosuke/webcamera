@@ -32,6 +32,7 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 #chips button{min-width:44px;height:36px;padding:0 10px;font-size:14px;background:rgba(0,0,0,.45)}
 #chips button.on{color:#ffd60a}
 #zr{width:min(100%,360px);accent-color:#ffd60a;height:28px}
+#res{font-size:11px;opacity:.75;text-shadow:0 1px 3px #000;min-height:14px}
 #zl{font-size:14px;font-weight:600;color:#ffd60a;text-shadow:0 1px 3px #000;min-height:20px}
 #view{position:fixed;inset:0;background:#000;display:none;flex-direction:column}
 #view img{flex:1;min-height:0;width:100%;object-fit:contain}
@@ -70,6 +71,7 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 <div id="toast"></div>
 <div id="zoom">
   <div id="zl"></div>
+  <div id="res"></div>
   <div id="chips"></div>
   <input id="zr" type="range" min="0" max="1000" step="1" value="0" aria-label="ズーム">
 </div>
@@ -164,7 +166,8 @@ async function flush(){            // applyConstraints は1件ずつ、最新の
   if(Math.abs(z-hwZoom)<0.01){paint();return;}
   applying=true;
   if(IOS)hold();
-  try{await track.applyConstraints({advanced:[{zoom:z}]});hwZoom=track.getSettings().zoom??z;}catch(e){}
+  // 解像度の指定も毎回いっしょに送る（ズームだけ送ると、解像度の指定が消えて低い解像度に戻ることがある）
+  try{await track.applyConstraints({...resCons,advanced:[{zoom:z}]});hwZoom=track.getSettings().zoom??z;}catch(e){}
   if(IOS)await liveAgain();
   applying=false;release();paint();flush();
 }
@@ -207,6 +210,7 @@ function paint(){
   v.style.transform=`scale(${s*mx},${s})`;
   if(holding){const k=holdScale();holdC.style.transform=`scale(${k*mx},${k})`;}
   $('rc').style.transform=`scale(${mx},1)`;    // 赤消しプレビューは切り出し済みなので反転だけ
+  showRes();
 }
 
 zr.addEventListener('input',()=>setZoom(fromSlider(+zr.value),false,false));
@@ -328,6 +332,27 @@ $('redAdj').addEventListener('click',()=>{const o=$('redp').classList.toggle('op
 paintRedOpt();
 
 /* ---------- カメラ ---------- */
+/* 解像度：カメラが出せる最大の幅と高さを getCapabilities で調べ、それをそのまま指定する
+   （大きすぎる値を「理想」として指定するだけだと、iPhone では低い解像度が選ばれることがある） */
+let resCons={};
+async function maxRes(){
+  resCons={};
+  const cap=track?.getCapabilities?.();
+  if(cap&&cap.width&&cap.height&&cap.width.max&&cap.height.max){
+    resCons={width:{ideal:cap.width.max},height:{ideal:cap.height.max}};
+    try{await track.applyConstraints({...resCons});}catch(e){}
+  }
+  showRes();
+}
+// 実際に撮れる大きさ（デジタルズーム中は切り出した後の大きさ）を表示
+function showRes(){
+  const w=v.videoWidth,h=v.videoHeight,el=$('res');
+  if(!w){el.textContent='';return;}
+  const s0=viewScale(),s=s0<1.01?1:s0;
+  el.textContent=`撮影サイズ ${Math.round(w/s)}×${Math.round(h/s)}`+(s>1.01?`（元 ${w}×${h}）`:'');
+}
+v.addEventListener('resize',showRes);
+
 async function start(){
   if(stream)stream.getTracks().forEach(t=>t.stop());
   try{
@@ -336,6 +361,7 @@ async function start(){
     v.srcObject=stream;
     await v.play();
     msg.textContent='';
+    await maxRes();
     setupZoom();
     if(redOn)setRed(true);
   }catch(e){
@@ -382,11 +408,49 @@ function download(b,name){
   setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 
-function shoot(){
-  const src=holding?holdC:v;                // ズーム反映中（iPhone）は止め絵から撮る
-  const w=holding?holdC.width:v.videoWidth,h=holding?holdC.height:v.videoHeight;
+/* 手ぶれ対策：シャッターを押した直後の数フレームのうち、いちばんくっきりしたものを使う。
+   くっきり度は、画面中央付近を小さく縮めた画像のラプラシアン（明るさの急な変化）の二乗和で比べる */
+const shC=document.createElement('canvas');shC.width=shC.height=160;
+const shX=shC.getContext('2d',{willReadFrequently:true});
+function sharpness(src,w,h){
+  const side=Math.min(w,h)*.4/viewScale();
+  shX.drawImage(src,(w-side)/2,(h-side)/2,side,side,0,0,160,160);
+  const d=shX.getImageData(0,0,160,160).data,g=new Float32Array(160*160);
+  for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=d[j]*.299+d[j+1]*.587+d[j+2]*.114;
+  let s=0;
+  for(let y=1;y<159;y++)for(let x=1;x<159;x++){const i=y*160+x,l=4*g[i]-g[i-1]-g[i+1]-g[i-160]-g[i+160];s+=l*l;}
+  return s;
+}
+let grabbing=false;
+function bestFrame(n=5){
+  return new Promise(res=>{
+    const w=v.videoWidth,h=v.videoHeight;
+    if(!w||holding)return res(null);
+    const bc=document.createElement('canvas');bc.width=w;bc.height=h;
+    const bx=bc.getContext('2d');let best=-1,k=0;
+    const next=cb=>v.requestVideoFrameCallback?v.requestVideoFrameCallback(cb):requestAnimationFrame(cb);
+    const step=()=>{
+      if(!v.videoWidth||holding)return res(best<0?null:bc);
+      const sc=sharpness(v,w,h);
+      if(sc>best){best=sc;bx.drawImage(v,0,0,w,h);}
+      if(++k>=n)return res(bc);
+      next(step);
+    };
+    step();
+  });
+}
+function flashNow(){const f=$('flash');f.style.opacity='.7';setTimeout(()=>f.style.opacity='0',60);}
+
+async function shoot(){
+  if(grabbing)return;
+  // iPhone の自動保存は、タップ直後でないと共有画面を開けないので 1 フレームですぐ撮る
+  const quick=auto&&isIOS;
+  let fr=null;
+  if(!quick){grabbing=true;flashNow();try{fr=await bestFrame(5);}finally{grabbing=false;}}
+  const src=fr||(holding?holdC:v);           // ズーム反映中（iPhone）は止め絵から撮る
+  const w=fr?fr.width:holding?holdC.width:v.videoWidth,h=fr?fr.height:holding?holdC.height:v.videoHeight;
   if(!w)return;
-  const s=holding?holdScale():viewScale(); // 画面で拡大している分だけ中央を切り出す（拡大補間はしない）
+  const s=holding&&!fr?holdScale():viewScale(); // 画面で拡大している分だけ中央を切り出す（拡大補間はしない）
   const cw=Math.round(w/s),ch=Math.round(h/s),sx=(w-cw)/2,sy=(h-ch)/2;
   c.width=cw;c.height=ch;
   const x=c.getContext('2d');
@@ -400,11 +464,11 @@ function shoot(){
   }else{
     x.drawImage(src,sx,sy,cw,ch,0,0,cw,ch);
   }
-  const f=$('flash');
-  f.style.opacity='.7';setTimeout(()=>f.style.opacity='0',60);
+  if(fr)free2(fr);
+  if(quick)flashNow();
   const name=stamp();
 
-  if(auto&&isIOS){
+  if(quick){
     const b=canvasBlobSync();setLast(b);
     const file=new File([b],name,{type:'image/jpeg'});
     if(navigator.canShare&&navigator.canShare({files:[file]})){
@@ -418,6 +482,8 @@ function shoot(){
     if(auto){download(b,name);toast('保存しました');}
   },'image/jpeg',0.95);
 }
+
+const free2=cv=>{cv.width=0;cv.height=0;};   // iPhone の canvas メモリ対策
 
 function stamp(){
   const d=new Date(),p=(n,l=2)=>String(n).padStart(l,'0');
@@ -448,12 +514,26 @@ function region(){
   return{src,w,h,sx:(w-sw)/2,sy:(h-sh)/2,sw,sh};
 }
 // 見えている範囲をそのままの解像度で切り出した canvas（文書なので左右反転はしない）
-function grab(){
+function grab(noFlash){
   const r=region();if(!r)return null;
   const g=document.createElement('canvas');g.width=Math.round(r.sw);g.height=Math.round(r.sh);
   g.getContext('2d').drawImage(r.src,r.sx,r.sy,r.sw,r.sh,0,0,g.width,g.height);
-  const f=$('flash');f.style.opacity='.7';setTimeout(()=>f.style.opacity='0',60);
+  if(!noFlash)flashNow();
   return g;
+}
+// スキャン用：くっきりしたフレームを選んでから切り出す
+async function grabBest(){
+  if(grabbing)return null;
+  grabbing=true;flashNow();
+  try{
+    const fr=await bestFrame(5);
+    if(!fr)return grab(true);
+    const s=viewScale(),w=fr.width,h=fr.height,sw=w/s,sh=h/s;
+    const g=document.createElement('canvas');g.width=Math.round(sw);g.height=Math.round(sh);
+    g.getContext('2d').drawImage(fr,(w-sw)/2,(h-sh)/2,sw,sh,0,0,g.width,g.height);
+    free2(fr);
+    return g;
+  }finally{grabbing=false;}
 }
 // canvas の赤い文字を消した新しい canvas を返す
 function redApply(cv){
@@ -463,7 +543,7 @@ function redApply(cv){
   const o=document.createElement('canvas');o.width=w;o.height=h;o.getContext('2d').drawImage(redCap.canvas,0,0,w,h);
   return o;
 }
-window.cam={v,stage,region,grab,redApply,toast,download,isIOS,
+window.cam={v,stage,region,grab,grabBest,redApply,toast,download,isIOS,
   get facing(){return facing;},get holding(){return holding;},get redOn(){return redOn;}};
 
 $('shot').addEventListener('click',()=>{if(window.scanHook?.shutter())return;shoot();});
