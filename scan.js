@@ -527,8 +527,8 @@ function drawLive(r) {
   if (ov.width !== Math.round(W * dpr) || ov.height !== Math.round(H * dpr)) { ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr); }
   ox.setTransform(dpr, 0, 0, dpr, 0, 0); ox.clearRect(0, 0, W, H);
   if (!liveQ || !r) return;
-  // 映像の切り出し範囲 → 画面（object-fit: cover と同じ計算）
-  const sc = Math.max(W / r.sw, H / r.sh), offX = (W - r.sw * sc) / 2, offY = (H - r.sh * sc) / 2, mir = cam.facing === 'user';
+  // 映像の切り出し範囲 → 画面（プレビューと同じく全体を収める計算）
+  const sc = Math.min(W / r.sw, H / r.sh), offX = (W - r.sw * sc) / 2, offY = (H - r.sh * sc) / 2, mir = cam.facing === 'user';
   const map = p => { let X = offX + (p.x - r.sx) * sc; if (mir) X = W - X; return { x: X, y: offY + (p.y - r.sy) * sc }; };
   const pts = outline(liveQ).map(map);
   ox.beginPath(); pts.forEach((p, i) => i ? ox.lineTo(p.x, p.y) : ox.moveTo(p.x, p.y)); ox.closePath();
