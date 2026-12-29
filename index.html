@@ -15,8 +15,9 @@
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none}
-#stage{position:fixed;inset:0;overflow:hidden;touch-action:none}
-#v,#rc,#hold{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;transform-origin:center;pointer-events:none;will-change:transform}
+#stage{position:fixed;inset:0;overflow:hidden;touch-action:none;background:#000}
+html{background:#000}
+#v,#rc,#hold{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;transform-origin:center;pointer-events:none;will-change:transform}
 #rc,#hold{display:none}
 body.holding:not(.red) #hold{display:block}
 body.red #rc{display:block}body.red #v{visibility:hidden}
@@ -29,7 +30,7 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 #msg{position:fixed;top:calc(60px + env(safe-area-inset-top));left:16px;right:16px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000;pointer-events:none}
 #zoom{position:fixed;left:0;right:0;bottom:calc(112px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:10px;padding:0 24px}
 #chips{display:flex;gap:8px}
-#chips button{min-width:44px;height:36px;padding:0 10px;font-size:14px;background:rgba(0,0,0,.45)}
+#chips button{min-width:44px;height:36px;padding:0 10px;font-size:14px;background:rgba(255,255,255,.12)}
 #chips button.on{color:#ffd60a}
 #zr{width:min(100%,360px);accent-color:#ffd60a;height:28px}
 #res{font-size:11px;opacity:.75;text-shadow:0 1px 3px #000;min-height:14px}
@@ -40,7 +41,7 @@ button{font:inherit;color:#fff;background:rgba(255,255,255,.15);border:0;border-
 #view p{margin:0;text-align:center;font-size:13px;opacity:.8;padding:8px}
 #top{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;gap:8px}
 #top div{display:flex;gap:8px}
-#top button{height:36px;min-width:0;font-size:13px;background:rgba(0,0,0,.45)}
+#top button{height:36px;min-width:0;font-size:13px;background:rgba(255,255,255,.14)}
 #top button.on{color:#ffd60a}
 #redAdj{display:none}body.red #redAdj{display:inline-block}
 #redp{position:fixed;top:calc(54px + env(safe-area-inset-top));left:12px;width:min(320px,calc(100% - 24px));background:rgba(0,0,0,.72);border-radius:14px;padding:12px 14px;display:none;font-size:13px}
@@ -305,7 +306,7 @@ function redFrame(){
     const s=viewScale(),sw=w/s,sh=h/s;
     const r=stage.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);
     // 画面を覆う（cover）のに必要な分だけの解像度にする
-    const need=Math.max(r.width*dpr/sw,r.height*dpr/sh);
+    const need=Math.min(r.width*dpr/sw,r.height*dpr/sh);
     const k=Math.min(1,need,RED_REF/Math.max(sw,sh));
     redView.draw(v,w,h,(w-sw)/2,(h-sh)/2,sw,sh,Math.max(1,Math.round(sw*k)),Math.max(1,Math.round(sh*k)));
   }
@@ -351,7 +352,22 @@ function showRes(){
   const s0=viewScale(),s=s0<1.01?1:s0;
   el.textContent=`撮影サイズ ${Math.round(w/s)}×${Math.round(h/s)}`+(s>1.01?`（元 ${w}×${h}）`:'');
 }
-v.addEventListener('resize',showRes);
+v.addEventListener('resize',()=>{layoutStage();showRes();});
+
+/* プレビューの枠を、保存される写真と同じ縦横比にする（純正カメラと同じく、写る範囲をそのまま見せる）。
+   上のボタンとズーム操作の間に収め、収めると小さくなりすぎるときだけ画面全体を使う。
+   枠と写真の縦横比が同じなので、デジタルズームの拡大表示も保存される範囲とぴったり一致する */
+function layoutStage(){
+  const vw=v.videoWidth,vh=v.videoHeight,W=innerWidth,H=innerHeight;
+  if(!vw){Object.assign(stage.style,{left:'0',top:'0',width:W+'px',height:H+'px'});return;}
+  const t=$('top').getBoundingClientRect().bottom+6,b=$('zoom').getBoundingClientRect().top-6;
+  let top=t,ah=b-t,k=Math.min(W/vw,ah/vh);
+  if(vh*k<H*.45){top=0;ah=H;k=Math.min(W/vw,H/vh);}
+  const w=Math.round(vw*k),h=Math.round(vh*k);
+  Object.assign(stage.style,{left:Math.round((W-w)/2)+'px',top:Math.round(top+(ah-h)/2)+'px',width:w+'px',height:h+'px',right:'auto',bottom:'auto'});
+}
+addEventListener('resize',layoutStage);
+addEventListener('orientationchange',()=>setTimeout(layoutStage,300));
 
 async function start(){
   if(stream)stream.getTracks().forEach(t=>t.stop());
@@ -362,6 +378,7 @@ async function start(){
     await v.play();
     msg.textContent='';
     await maxRes();
+    layoutStage();
     setupZoom();
     if(redOn)setRed(true);
   }catch(e){
